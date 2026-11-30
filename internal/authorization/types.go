@@ -79,6 +79,10 @@ type Object struct {
 
 	// CanonicalURI is the normalized form of the URL, see [utils.URICanonical].
 	CanonicalURI string
+
+	// Query is the parsed set of query parameters for the URL. Both resource and query matching use this same set so
+	// they cannot disagree about how a query string is interpreted.
+	Query url.Values
 }
 
 // String is a string representation of the Object with any password in the URL redacted.
@@ -158,6 +162,8 @@ func newObject(targetURL *url.URL, method, accessPath, canonical string) (object
 	targetURL.Scheme = strings.ToLower(targetURL.Scheme)
 	targetURL.Host = strings.ToLower(targetURL.Host)
 
+	query, _ := url.ParseQuery(targetURL.RawQuery)
+
 	return Object{
 		URL:    targetURL,
 		Domain: targetURL.Hostname(),
@@ -165,7 +171,76 @@ func newObject(targetURL *url.URL, method, accessPath, canonical string) (object
 		Method: strings.ToUpper(method),
 
 		CanonicalURI: canonical,
+		Query:        query,
 	}
+}
+
+func (o Object) queryValues() (values url.Values, valid bool) {
+	if o.URL == nil {
+		if o.Query == nil {
+			return url.Values{}, true
+		}
+
+		return o.Query, true
+	}
+
+	parsed, err := url.ParseQuery(o.URL.RawQuery)
+	if err != nil {
+		return parsed, false
+	}
+
+	if o.Query != nil {
+		return o.Query, true
+	}
+
+	return parsed, true
+}
+
+func (o Object) queryValuesForKey(key string) (values []string, exists, valid bool) {
+	parsed, valid := o.queryValues()
+	if !valid {
+		return nil, false, false
+	}
+
+	values, exists = parsed[key]
+	if queryValuesAmbiguous(values) {
+		return values, exists, false
+	}
+
+	return values, exists, true
+}
+
+func queryValuesAmbiguous(values []string) bool {
+	for i := 1; i < len(values); i++ {
+		if values[i] != values[0] {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (o Object) resourcePath() (path string) {
+	if o.URL == nil && o.Query == nil {
+		return o.Path
+	}
+
+	path, _, _ = strings.Cut(o.Path, "?")
+
+	if path == "" && o.URL != nil {
+		path, _, _ = strings.Cut(utils.URIAccessPath(o.URL), "?")
+	}
+
+	values, valid := o.queryValues()
+	if !valid {
+		return o.Path
+	}
+
+	if len(values) == 0 {
+		return path
+	}
+
+	return path + "?" + values.Encode()
 }
 
 // RuleMatchResult describes how well a rule matched a subject/object combo.

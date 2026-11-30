@@ -81,12 +81,26 @@ type AccessControlQueryMatcherEqual struct {
 
 // IsMatch returns true if this rule matches the object.
 func (acl AccessControlQueryMatcherEqual) IsMatch(object Object) (isMatch bool) {
-	switch {
-	case acl.equal:
-		return object.URL.Query().Get(acl.key) == acl.value
-	default:
-		return object.URL.Query().Get(acl.key) != acl.value
+	values, exists, valid := object.queryValuesForKey(acl.key)
+	if !valid {
+		return false
 	}
+
+	if !exists {
+		return (acl.value == "") == acl.equal
+	}
+
+	if len(values) == 0 {
+		values = []string{""}
+	}
+
+	for _, value := range values {
+		if (value == acl.value) != acl.equal {
+			return false
+		}
+	}
+
+	return true
 }
 
 // AccessControlQueryMatcherPresent is a rule type that checks the presence of a query parameter.
@@ -97,11 +111,16 @@ type AccessControlQueryMatcherPresent struct {
 
 // IsMatch returns true if this rule matches the object.
 func (acl AccessControlQueryMatcherPresent) IsMatch(object Object) (isMatch bool) {
+	_, exists, valid := object.queryValuesForKey(acl.key)
+	if !valid {
+		return false
+	}
+
 	switch {
 	case acl.present:
-		return object.URL.Query().Has(acl.key)
+		return exists
 	default:
-		return !object.URL.Query().Has(acl.key)
+		return !exists
 	}
 }
 
@@ -114,10 +133,20 @@ type AccessControlQueryMatcherPattern struct {
 
 // IsMatch returns true if this rule matches the object.
 func (acl AccessControlQueryMatcherPattern) IsMatch(object Object) (isMatch bool) {
-	switch {
-	case acl.match:
-		return acl.pattern.MatchString(object.URL.Query().Get(acl.key))
-	default:
-		return !acl.pattern.MatchString(object.URL.Query().Get(acl.key))
+	values, exists, valid := object.queryValuesForKey(acl.key)
+	if !valid {
+		return false
 	}
+
+	if !exists || len(values) == 0 {
+		values = []string{""}
+	}
+
+	for _, value := range values {
+		if acl.pattern.MatchString(value) != acl.match {
+			return false
+		}
+	}
+
+	return true
 }

@@ -472,6 +472,44 @@ func (s *AuthorizerSuite) TestShouldCheckQueryPolicy() {
 	}
 }
 
+func (s *AuthorizerSuite) TestShouldFallThroughAmbiguousQueryPolicy() {
+	tester := NewAuthorizerBuilder().
+		WithDefaultPolicy(deny).
+		WithRule(schema.AccessControlRule{
+			Domains: []string{"app.example.com"},
+			Query: [][]schema.AccessControlRuleQuery{
+				{
+					{
+						Operator: operatorEqual,
+						Key:      "x",
+						Value:    "true",
+					},
+				},
+			},
+			Policy: bypass,
+		}).
+		WithRule(schema.AccessControlRule{
+			Domains: []string{"app.example.com"},
+			Policy:  oneFactor,
+		}).
+		Build()
+
+	testCases := []struct {
+		name, requestURL string
+		expected         Level
+	}{
+		{"ShouldBypassUnambiguousQuery", "https://app.example.com/?x=true", Bypass},
+		{"ShouldFallThroughRepeatedKey", "https://app.example.com/?x=true&x=false", OneFactor},
+		{"ShouldFallThroughMalformedQuery", "https://app.example.com/?x=true&tag=%zz", OneFactor},
+	}
+
+	for _, tc := range testCases {
+		s.T().Run(tc.name, func(t *testing.T) {
+			tester.CheckAuthorizations(t, UserWithGroups, tc.requestURL, fasthttp.MethodGet, tc.expected)
+		})
+	}
+}
+
 func (s *AuthorizerSuite) TestShouldCheckRulePrecedence() {
 	tester := NewAuthorizerBuilder().
 		WithDefaultPolicy(deny).
